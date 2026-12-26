@@ -406,6 +406,18 @@ main{padding:16px 16px 96px;max-width:760px;margin:0 auto}
 .step-add button{width:32px;height:32px;border-radius:9px;background:var(--line-soft);
   color:var(--muted);font-size:17px;flex:none}
 .goal-acts{display:flex;gap:7px;margin-top:11px}
+.goal-notes{margin-top:10px;border-top:1px solid var(--line-soft);padding-top:4px}
+.note-row{display:flex;align-items:flex-start;gap:8px;padding:7px 0;
+  border-bottom:1px solid var(--line-soft)}
+.note-row:last-of-type{border-bottom:none}
+.note-row .nbody{flex:1;min-width:0;text-align:left}
+.note-row .nd{display:block;font-size:11px;color:var(--faint);margin-bottom:2px;
+  font-variant-numeric:tabular-nums}
+.note-row .ntext{display:block;font-size:13.5px;line-height:1.45;white-space:pre-wrap;
+  word-break:break-word}
+.note-row .x{width:24px;height:24px;border-radius:6px;color:var(--faint);font-size:13px;
+  flex:none;margin-top:9px}
+.note-add{margin-top:8px}
 .goal-log{margin-top:10px;border-top:1px solid var(--line-soft);padding-top:8px}
 .log-row{display:flex;align-items:center;gap:9px;padding:4px 0;font-size:13px}
 .log-row .d{color:var(--faint);font-size:12px;min-width:52px;font-variant-numeric:tabular-nums}
@@ -663,6 +675,28 @@ footer{text-align:center;padding:0 16px 26px;color:var(--faint);font-size:11.5px
   </div>
 </div>
 
+<!-- Notiz zum Ziel -->
+<div class="overlay" id="ovGoalNote">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2 id="gnTitle">Notiz</h2>
+      <button class="icon-btn" data-close="ovGoalNote">✕</button>
+    </div>
+    <div class="field">
+      <label for="fGnText">Notiz</label>
+      <textarea id="fGnText" placeholder="Gedanken, Pläne, Zahlen, was dir einfällt …" style="min-height:130px"></textarea>
+    </div>
+    <div class="field">
+      <label for="fGnDate">Datum</label>
+      <input type="date" id="fGnDate">
+    </div>
+    <button class="btn" id="btnSaveGoalNote">Speichern</button>
+    <div class="btn-row" id="gnActions" style="display:none">
+      <button class="btn ghost" id="btnDeleteGoalNote" style="color:var(--rose)">Notiz löschen</button>
+    </div>
+  </div>
+</div>
+
 <!-- Fortschritt eintragen -->
 <div class="overlay" id="ovGoalEntry">
   <div class="sheet">
@@ -779,7 +813,7 @@ footer{text-align:center;padding:0 16px 26px;color:var(--faint);font-size:11.5px
 'use strict';
 
 /* ===== Konstanten ===== */
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const KV_BASE = 'https://kv-store.neuzcore.workers.dev';
 const APP_KEY = 'habits';
 const LS_DATA = 'habits_data';
@@ -824,6 +858,8 @@ let editGoalId = null;
 let goalEntryId = null;
 let gform = { kind:'number', mode:'year', icon:'🎯', color:COLORS[0] };
 let openLogs = {};
+let openNotes = {};
+let goalNoteCtx = null;
 const memStore = {};
 
 /* ===== Speicher (mit Rückfallebene, falls localStorage gesperrt ist) ===== */
@@ -1118,6 +1154,7 @@ function applyData(d){
     if(!g.icon) g.icon = '🎯';
     if(!Array.isArray(g.steps)) g.steps = [];
     if(!Array.isArray(g.entries)) g.entries = [];
+    if(!Array.isArray(g.notes)) g.notes = [];
     if(typeof g.dec !== 'number') g.dec = 0;
   });
   state.updated = d.updated || 0;
@@ -1428,6 +1465,47 @@ function goalSort(a, b){
   return (a.created || 0) - (b.created || 0);
 }
 
+function sortNotes(a, b){
+  if(a.ds !== b.ds) return a.ds < b.ds ? 1 : -1;
+  return (b.created || 0) - (a.created || 0);
+}
+function openGoalNote(gid, nid){
+  const g = state.goals.find(function(x){ return x.id === gid; });
+  if(!g) return;
+  const nt = nid ? (g.notes || []).find(function(x){ return x.id === nid; }) : null;
+  goalNoteCtx = { gid: gid, nid: nt ? nt.id : null };
+  $('gnTitle').textContent = nt ? 'Notiz bearbeiten' : 'Notiz zu „' + g.title + '“';
+  $('fGnText').value = nt ? nt.text : '';
+  $('fGnDate').value = nt ? nt.ds : todayDs();
+  $('gnActions').style.display = nt ? 'grid' : 'none';
+  openOv('ovGoalNote');
+  setTimeout(function(){ $('fGnText').focus(); }, 260);
+}
+function saveGoalNote(){
+  if(!goalNoteCtx) return;
+  const g = state.goals.find(function(x){ return x.id === goalNoteCtx.gid; });
+  if(!g) return;
+  const text = $('fGnText').value.trim();
+  if(!text){ toast('Bitte eine Notiz eingeben'); $('fGnText').focus(); return; }
+  const ds = $('fGnDate').value || todayDs();
+  if(goalNoteCtx.nid){
+    const nt = g.notes.find(function(x){ return x.id === goalNoteCtx.nid; });
+    if(nt){ nt.text = text; nt.ds = ds; }
+  } else {
+    g.notes.push({ id: uid(), ds: ds, text: text, created: Date.now() });
+  }
+  g.notes.sort(sortNotes);
+  openNotes[g.id] = true;
+  persist(); closeOv('ovGoalNote'); render();
+  toast(goalNoteCtx.nid ? 'Notiz gespeichert' : 'Notiz angelegt');
+}
+function deleteGoalNote(){
+  if(!goalNoteCtx || !goalNoteCtx.nid) return;
+  const g = state.goals.find(function(x){ return x.id === goalNoteCtx.gid; });
+  if(g) g.notes = g.notes.filter(function(x){ return x.id !== goalNoteCtx.nid; });
+  persist(); closeOv('ovGoalNote'); render(); toast('Notiz gelöscht');
+}
+
 function addGoalEntry(gid, ds, v, note){
   const g = state.goals.find(function(x){ return x.id === gid; });
   if(!g) return;
@@ -1664,19 +1742,37 @@ function goalCard(g){
     });
     html += '<div class="step-add"><input type="text" id="step-' + g.id + '" placeholder="Teilschritt hinzufügen …" autocomplete="off">' +
       '<button data-stepadd="' + g.id + '" aria-label="Schritt hinzufügen">＋</button></div></div>';
-  } else {
-    html += '<div class="goal-acts">' +
-      '<button class="mini-btn" data-goalentry="' + g.id + '">＋ Fortschritt</button>' +
-      (g.entries.length ? '<button class="mini-btn" data-goallog="' + g.id + '">Verlauf (' + g.entries.length + ')</button>' : '') +
-      '</div>';
-    if(openLogs[g.id] && g.entries.length){
-      html += '<div class="goal-log">' + g.entries.map(function(e){
-        return '<div class="log-row"><span class="d">' + fmtShort(parseYmd(e.ds)) + '</span>' +
-          '<span class="v">' + fmtNum(e.v, g.dec) + (g.unit ? ' ' + esc(g.unit) : '') + '</span>' +
-          '<span class="nt">' + esc(e.n || '') + '</span>' +
-          '<button class="x" data-logdel="' + g.id + '" data-eid="' + e.id + '" aria-label="Eintrag löschen">✕</button></div>';
-      }).join('') + '</div>';
-    }
+  }
+
+  const notes = (g.notes || []).slice().sort(sortNotes);
+  html += '<div class="goal-acts">' +
+    (num ? '<button class="mini-btn" data-goalentry="' + g.id + '">＋ Fortschritt</button>' : '') +
+    (num && g.entries.length ? '<button class="mini-btn" data-goallog="' + g.id + '">Verlauf (' + g.entries.length + ')</button>' : '') +
+    (notes.length ? '<button class="mini-btn" data-goalnotes="' + g.id + '">' +
+        (openNotes[g.id] ? '▾' : '▸') + ' Notizen (' + notes.length + ')</button>'
+      : '<button class="mini-btn" data-gnnew="' + g.id + '">＋ Notiz</button>') +
+    '</div>';
+
+  if(num && openLogs[g.id] && g.entries.length){
+    const log = g.entries.slice().sort(function(a, b){ return a.ds < b.ds ? 1 : (a.ds > b.ds ? -1 : 0); });
+    html += '<div class="goal-log">' + log.map(function(e){
+      return '<div class="log-row"><span class="d">' + fmtShort(parseYmd(e.ds)) + '</span>' +
+        '<span class="v">' + fmtNum(e.v, g.dec) + (g.unit ? ' ' + esc(g.unit) : '') + '</span>' +
+        '<span class="nt">' + esc(e.n || '') + '</span>' +
+        '<button class="x" data-logdel="' + g.id + '" data-eid="' + e.id + '" aria-label="Eintrag löschen">✕</button></div>';
+    }).join('') + '</div>';
+  }
+
+  if(openNotes[g.id] && notes.length){
+    html += '<div class="goal-notes">' + notes.map(function(nt){
+      return '<div class="note-row">' +
+        '<button class="nbody" data-gnedit="' + g.id + '" data-nid="' + nt.id + '">' +
+          '<span class="nd">' + fmtLong(parseYmd(nt.ds)) + '</span>' +
+          '<span class="ntext">' + esc(nt.text) + '</span></button>' +
+        '<button class="x" data-gndel="' + g.id + '" data-nid="' + nt.id + '" aria-label="Notiz löschen">✕</button>' +
+        '</div>';
+    }).join('') +
+    '<div class="note-add"><button class="mini-btn" data-gnnew="' + g.id + '">＋ Notiz</button></div></div>';
   }
   return html + '</div>';
 }
@@ -2390,6 +2486,22 @@ function bindEvents(){
     const gn = e.target.closest('[data-goalentry]');
     if(gn){ openGoalEntry(gn.dataset.goalentry); return; }
 
+    const gnn = e.target.closest('[data-gnnew]');
+    if(gnn){ openGoalNote(gnn.dataset.gnnew, null); return; }
+
+    const gne = e.target.closest('[data-gnedit]');
+    if(gne){ openGoalNote(gne.dataset.gnedit, gne.dataset.nid); return; }
+
+    const gnd = e.target.closest('[data-gndel]');
+    if(gnd){
+      const g = state.goals.find(function(x){ return x.id === gnd.dataset.gndel; });
+      if(g){ g.notes = g.notes.filter(function(x){ return x.id !== gnd.dataset.nid; }); persist(); renderGoals(); }
+      return;
+    }
+
+    const gns = e.target.closest('[data-goalnotes]');
+    if(gns){ const id = gns.dataset.goalnotes; openNotes[id] = !openNotes[id]; renderGoals(); return; }
+
     const gl = e.target.closest('[data-goallog]');
     if(gl){ const id = gl.dataset.goallog; openLogs[id] = !openLogs[id]; renderGoals(); return; }
 
@@ -2523,6 +2635,8 @@ function bindEvents(){
   });
   $('btnSaveGoal').addEventListener('click', saveGoal);
   $('btnSaveGoalEntry').addEventListener('click', saveGoalEntry);
+  $('btnSaveGoalNote').addEventListener('click', saveGoalNote);
+  $('btnDeleteGoalNote').addEventListener('click', deleteGoalNote);
   $('btnDeleteGoal').addEventListener('click', function(){
     const g = state.goals.find(function(x){ return x.id === editGoalId; }); if(!g) return;
     if(!confirm('„' + g.title + '“ löschen? Fortschritt und Teilschritte gehen verloren.')) return;
