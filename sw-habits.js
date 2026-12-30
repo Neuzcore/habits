@@ -1,5 +1,5 @@
 /* Habits – Service Worker */
-const CACHE = 'habits-v1.7.0';
+const CACHE = 'habits-v1.7.1';
 const ASSETS = [
   'habits.html',
   'manifest.json',

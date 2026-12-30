@@ -813,7 +813,7 @@ footer{text-align:center;padding:0 16px 26px;color:var(--faint);font-size:11.5px
 'use strict';
 
 /* ===== Konstanten ===== */
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 const KV_BASE = 'https://kv-store.neuzcore.workers.dev';
 const APP_KEY = 'habits';
 const LS_DATA = 'habits_data';
@@ -1201,15 +1201,51 @@ function setSync(s, info){
 function setSyncInfo(txt){ const el = $('syncInfo'); if(el) el.textContent = txt; }
 function nowTime(){ return new Date().toLocaleTimeString('de-DE', { hour:'2-digit', minute:'2-digit' }); }
 
+/* Hinweis für abgelehnte Zugriffe: fast immer entweder der Schlüssel
+   oder ein Pfad, den der Worker nicht kennt. */
+function denyHint(code){
+  return 'HTTP ' + code + ' – Schlüssel falsch oder Pfad „' + APP_KEY + '“ im Worker nicht freigegeben';
+}
+
 async function cloudPull(manual){
   const s = getSecret();
   if(!s){ setSync('local', 'Kein Schlüssel hinterlegt'); if(manual) toast('Kein Cloud‑Schlüssel hinterlegt'); return; }
   setSync('load');
+
+  let r;
   try{
-    const r = await fetch(KV_BASE + '/' + APP_KEY + '/data', { headers:{ 'Authorization':'Bearer ' + s } });
-    if(r.status === 404){ await cloudPush(true); if(manual) toast('Cloud war leer – lokale Daten hochgeladen'); return; }
-    if(r.status === 401){ setSync('err', 'Schlüssel wurde abgelehnt'); if(manual) toast('Schlüssel abgelehnt'); return; }
-    if(!r.ok) throw new Error('HTTP ' + r.status);
+    r = await fetch(KV_BASE + '/' + APP_KEY + '/data', { headers:{ 'Authorization':'Bearer ' + s } });
+  }catch(e){
+    setSync('err', 'Cloud nicht erreichbar – keine Verbindung');
+    if(manual) toast('Cloud nicht erreichbar');
+    return;
+  }
+
+  /* Leerer Schlüssel: lokale Daten hochladen – aber nur melden, wenn das auch klappt. */
+  if(r.status === 404){
+    const ok = await cloudPush(true);
+    if(ok){
+      setSync('ok', 'Cloud war leer, lokale Daten hochgeladen um ' + nowTime() + ' Uhr');
+      if(manual) toast('Cloud war leer – lokale Daten hochgeladen');
+    } else if(manual){
+      toast('Hochladen abgelehnt – Details unter Status');
+    }
+    return;
+  }
+
+  if(r.status === 401 || r.status === 403){
+    setSync('err', denyHint(r.status));
+    if(manual) toast('Zugriff abgelehnt (HTTP ' + r.status + ')');
+    return;
+  }
+
+  if(!r.ok){
+    setSync('err', 'Cloud antwortet mit HTTP ' + r.status);
+    if(manual) toast('Cloud antwortet mit HTTP ' + r.status);
+    return;
+  }
+
+  try{
     const data = await r.json();
     const localExists = lsGet(LS_EXISTS) === '1';
     if(!localExists || (data.updated||0) > (state.updated||0)){
@@ -1222,28 +1258,39 @@ async function cloudPull(manual){
     }
     setSync('ok', 'Zuletzt abgeglichen um ' + nowTime() + ' Uhr');
   }catch(e){
-    setSync('err', 'Cloud nicht erreichbar');
-    if(manual) toast('Cloud nicht erreichbar');
+    setSync('err', 'Antwort der Cloud ist unlesbar');
+    if(manual) toast('Antwort der Cloud ist unlesbar');
   }
 }
 
+/* Gibt zurück, ob wirklich gesichert wurde – der Aufrufer darf nichts annehmen. */
 async function cloudPush(silent){
   const s = getSecret();
-  if(!s){ setSync('local', 'Kein Schlüssel hinterlegt'); if(!silent) toast('Kein Cloud‑Schlüssel hinterlegt'); return; }
+  if(!s){ setSync('local', 'Kein Schlüssel hinterlegt'); if(!silent) toast('Kein Cloud‑Schlüssel hinterlegt'); return false; }
   setSync('save');
+  let r;
   try{
-    const r = await fetch(KV_BASE + '/' + APP_KEY + '/data', {
+    r = await fetch(KV_BASE + '/' + APP_KEY + '/data', {
       method:'PUT',
       headers:{ 'Authorization':'Bearer ' + s, 'Content-Type':'application/json' },
       body: JSON.stringify(state)
     });
-    if(!r.ok) throw new Error('HTTP ' + r.status);
-    setSync('ok', 'Zuletzt gesichert um ' + nowTime() + ' Uhr');
-    if(!silent) toast('In Cloud gesichert');
   }catch(e){
-    setSync('err', 'Sichern fehlgeschlagen');
+    setSync('err', 'Sichern fehlgeschlagen – keine Verbindung');
     if(!silent) toast('Sichern fehlgeschlagen');
+    return false;
   }
+  if(!r.ok){
+    const info = (r.status === 401 || r.status === 403 || r.status === 404)
+      ? 'Sichern abgelehnt: ' + denyHint(r.status)
+      : 'Sichern abgelehnt: HTTP ' + r.status;
+    setSync('err', info);
+    if(!silent) toast('Sichern abgelehnt (HTTP ' + r.status + ')');
+    return false;
+  }
+  setSync('ok', 'Zuletzt gesichert um ' + nowTime() + ' Uhr');
+  if(!silent) toast('In Cloud gesichert');
+  return true;
 }
 
 function schedulePush(){
